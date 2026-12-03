@@ -174,6 +174,7 @@ import {
   isScratchProject,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
+  trackedFoldersFromPaths,
 } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
@@ -2094,6 +2095,7 @@ function OpenCommandPaletteDialog(props: {
       readonly rawCwd: string;
       readonly platform: string;
       readonly currentProjectCwd: string | null;
+      readonly additionalPaths?: ReadonlyArray<string>;
     },
     closeProjectView = captureProjectViewClose(),
   ) => {
@@ -2138,12 +2140,27 @@ function OpenCommandPaletteDialog(props: {
 
     const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd, input.platform);
     if (cwd.length === 0) return;
+    const trackedFolders = trackedFoldersFromPaths(
+      (input.additionalPaths ?? [])
+        .map((path) => resolveProjectPathForDispatch(path, input.currentProjectCwd, input.platform))
+        .filter((path) => path.length > 0 && path !== cwd),
+    );
 
     const existing = findProjectByPath(
       projects.filter((project) => project.environmentId === input.environmentId),
       cwd,
     );
     if (existing) {
+      if (trackedFolders.length > 0) {
+        const result = await updateProject({
+          environmentId: existing.environmentId,
+          input: { projectId: existing.id, trackFolders: trackedFolders },
+        });
+        if (result._tag === "Failure") {
+          reportProjectFailure(gt`Failed to add folder`, result);
+          return;
+        }
+      }
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
         void updateProject({
@@ -2205,6 +2222,7 @@ function OpenCommandPaletteDialog(props: {
         projectId,
         title: inferProjectTitleFromPath(cwd),
         workspaceRoot: cwd,
+        ...(trackedFolders.length > 0 ? { trackedFolders } : {}),
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
       },
@@ -2244,7 +2262,11 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
-  const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
+  const submitBrowseFolder = async (
+    rawCwd: string,
+    closeProjectView?: () => void,
+    additionalPaths?: ReadonlyArray<string>,
+  ) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
@@ -2301,6 +2323,7 @@ function OpenCommandPaletteDialog(props: {
         rawCwd,
         platform: browseEnvironmentPlatform,
         currentProjectCwd: currentProjectCwdForBrowse,
+        ...(additionalPaths === undefined ? {} : { additionalPaths }),
       },
       closeProjectView,
     );
@@ -3117,7 +3140,7 @@ function OpenCommandPaletteDialog(props: {
         cloneLookupGeneration.current !== flowGeneration);
 
     setIsPickingProjectFolder(true);
-    let pickedPath: string | null = null;
+    let pickedPaths: readonly string[] = [];
     let desktopWslState: DesktopWslState | null = null;
     try {
       desktopWslState =
@@ -3137,19 +3160,24 @@ function OpenCommandPaletteDialog(props: {
         ...(pickerTargetEnvironmentId ? { targetEnvironmentId: pickerTargetEnvironmentId } : {}),
       };
       if (!folderSelectionIsStale()) {
-        pickedPath = await api.dialogs.pickFolder(
-          Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
-        );
+        const options = Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined;
+        if (workspaceFolder !== null || addProjectCloneFlow?.step === "confirm") {
+          const path = await api.dialogs.pickFolder(options);
+          pickedPaths = path === null ? [] : [path];
+        } else {
+          pickedPaths = await api.dialogs.pickFolders(options);
+        }
       }
     } catch {
       setIsPickingProjectFolder(false);
       return;
     }
     setIsPickingProjectFolder(false);
+    const pickedPath = pickedPaths[0];
     if (!pickedPath || folderSelectionIsStale()) {
       return;
     }
-    if (parseWslUncPath(pickedPath)) {
+    if (pickedPaths.some((path) => parseWslUncPath(path) !== null)) {
       if (desktopWslState === null) {
         desktopWslState = (await window.desktopBridge?.getWslState().catch(() => null)) ?? null;
         if (folderSelectionIsStale()) return;
@@ -3162,27 +3190,29 @@ function OpenCommandPaletteDialog(props: {
             .find((bootstrap) => bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID)?.runningDistro ??
           null;
       } catch {}
-      const selection = resolveWslProjectSelection(
-        pickedPath,
-        applyWslEnvironmentConfiguration(
-          environments.flatMap((environment) => {
-            const backendId = desktopLocalBackendId(environment.entry.target);
-            if (!backendId) {
-              return [];
-            }
+      const candidates = applyWslEnvironmentConfiguration(
+        environments.flatMap((environment) => {
+          const backendId = desktopLocalBackendId(environment.entry.target);
+          if (!backendId) {
+            return [];
+          }
 
-            const bootstrap = desktopLocalBootstraps.find(
-              (candidate) => candidate.httpBaseUrl === environment.displayUrl,
-            );
-            const runningDistro = bootstrap?.runningDistro ?? null;
-            return [{ environmentId: environment.environmentId, backendId, runningDistro }];
-          }),
-          primaryEnvironmentId,
-          desktopWslState ?? null,
-          primaryRunningDistro,
-        ),
+          const bootstrap = desktopLocalBootstraps.find(
+            (candidate) => candidate.httpBaseUrl === environment.displayUrl,
+          );
+          const runningDistro = bootstrap?.runningDistro ?? null;
+          return [{ environmentId: environment.environmentId, backendId, runningDistro }];
+        }),
+        primaryEnvironmentId,
+        desktopWslState ?? null,
+        primaryRunningDistro,
       );
-      if (!selection) {
+      const selections = pickedPaths.map((path) => resolveWslProjectSelection(path, candidates));
+      const selection = selections[0];
+      if (
+        !selection ||
+        selections.some((entry) => entry?.environmentId !== selection.environmentId)
+      ) {
         if (workspaceFolder !== null) {
           setWorkspaceFolderError(gt`Choose a folder on the thread's machine.`);
           return;
@@ -3230,6 +3260,9 @@ function OpenCommandPaletteDialog(props: {
           rawCwd: selection.linuxPath,
           platform: "Linux",
           currentProjectCwd: null,
+          additionalPaths: selections.flatMap((entry, index) =>
+            index > 0 && entry ? [entry.linuxPath] : [],
+          ),
         },
         closeProjectView,
       );
@@ -3245,7 +3278,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await submitBrowseFolder(pickedPath, closeProjectView);
+    await submitBrowseFolder(pickedPath, closeProjectView, pickedPaths.slice(1));
   };
 
   const submitButtonId = useId();

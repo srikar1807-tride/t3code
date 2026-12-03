@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import "../../index.css";
 
 import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
@@ -862,7 +863,11 @@ it("shows the saved project name again after an empty name is rejected", async (
   expect(state.update).not.toHaveBeenCalled();
 });
 
-it("returns focus to Add folder after submitting a tracked folder with Enter", async () => {
+it.each([
+  { names: ["extra"], method: "enter" },
+  { names: ["api", "web"], method: "checkbox" },
+  { names: ["api", "web"], method: "path" },
+])("adds tracked folders using $method and restores focus", async ({ names, method }) => {
   setup();
   state.projects = [state.projects[0]!];
   await grant(
@@ -878,11 +883,18 @@ it("returns focus to Add folder after submitting a tracked folder with Enter", a
       if (listCalls === 1) return { folders: [] };
       refreshStarted.resolve();
       yield* Effect.promise(() => refreshDone.promise);
-      return { folders: [{ path: "/work/extra", name: "extra", state: "git" as const }] };
+      return {
+        folders: names.map((name) => ({ path: `/work/${name}`, name, state: "git" as const })),
+      };
     }),
   );
   const emptyScanAtom = Atom.make(AsyncResult.success({ folders: [] }));
-  const emptyBrowseAtom = Atom.make(AsyncResult.success({ parentPath: "/work", entries: [] }));
+  const emptyBrowseAtom = Atom.make(
+    AsyncResult.success({
+      parentPath: "/work",
+      entries: names.map((name) => ({ name, fullPath: `/work/${name}` })),
+    }),
+  );
   using _list = vi
     .spyOn(filesystemEnvironment, "listFolders")
     .mockReturnValue(listFoldersAtom as never);
@@ -901,10 +913,29 @@ it("returns focus to Add folder after submitting a tracked folder with Enter", a
 
   const input = page.getByRole("textbox", { name: "Folder path" });
   await expect.element(input).toHaveFocus();
-  await userEvent.fill(input, "/work/extra");
+  if (method === "enter") {
+    await userEvent.fill(input, `/work/${names[0]}`);
+  } else if (method === "checkbox") {
+    for (const name of names) {
+      await page.getByRole("checkbox", { name: `Add ${name} to the project` }).click();
+    }
+  } else {
+    for (const name of names) {
+      await userEvent.fill(input, `/work/${name}`);
+      await page.getByRole("button", { name: "Select", exact: true }).click();
+    }
+  }
+  await userEvent.click(input);
   await userEvent.keyboard("{Enter}");
 
   await refreshStarted.promise;
+  expect(state.update).toHaveBeenCalledWith({
+    environmentId: primaryId,
+    input: {
+      projectId: state.projects[0]!.id,
+      trackFolders: names.map((name) => ({ path: `/work/${name}`, name })),
+    },
+  });
   refreshDone.resolve();
 
   await expect.element(addFolder).toHaveFocus();

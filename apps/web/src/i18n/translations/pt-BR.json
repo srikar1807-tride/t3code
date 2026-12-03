@@ -17500,7 +17500,6 @@
   "111a44209dc6e701": "Remover",
   "daafb41c2b3c066f": "No arquivo de workspace",
   "2c5c798252f91fdc": "Adicionar",
-  "7e4d1ce9725c2327": "Rastreie um repositório ou uma pasta em qualquer lugar da máquina deste projeto.",
   "477d4252dc7c3df4": "Caminho da pasta",
   "d00aa47a947923ee": "Carregando pastas…",
   "a4203e75586b0b84": [
@@ -22264,5 +22263,15 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "32c34b61d8d1b7db": "Selecione repositórios ou pastas em qualquer local na máquina deste projeto.",
+  "723b913fac818596": [
+    "Um projeto pode incluir até ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pastas."
+  ],
+  "d3164d0007859c08": "Adicionar pastas"
 }

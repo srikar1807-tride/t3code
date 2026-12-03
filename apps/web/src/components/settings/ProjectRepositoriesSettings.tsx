@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
+  appendTrackedFolders,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
   suggestedTrackedFolders,
@@ -32,6 +33,7 @@ import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -109,10 +111,9 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   const gt = useGT();
   const m = useMessages();
 
-  // One folder in or out: the server applies it to its own list, which another client may have
-  // changed since this one was read.
+  // Apply additions to the server's current list so another client's edits are kept.
   const save = async (
-    change: { readonly track: ProjectTrackedFolder } | { readonly untrack: string },
+    change: { readonly track: ReadonlyArray<ProjectTrackedFolder> } | { readonly untrack: string },
     failureTitle: string,
   ) => {
     if (checkProjectAccess([member], failureTitle)) return false;
@@ -122,7 +123,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
       input: {
         projectId: member.id,
         ...("track" in change
-          ? { trackFolders: [{ path: change.track.path, name: change.track.name }] }
+          ? { trackFolders: change.track.map(({ path, name }) => ({ path, name })) }
           : { untrackFolders: [change.untrack] }),
       },
     });
@@ -135,8 +136,8 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
     return true;
   };
 
-  const addFolder = async (folder: ProjectTrackedFolder) => {
-    if (!(await save({ track: folder }, gt`Failed to add folder`))) return;
+  const addFolders = async (added: ReadonlyArray<ProjectTrackedFolder>) => {
+    if (!(await save({ track: added }, gt`Failed to add folder`))) return;
     // Wait for save's refresh so Add folder is enabled when the dialog returns focus.
     if (access.canReadFiles) await waitList({ environmentId, input: { projectId: member.id } });
     setIsAddingFolder(false);
@@ -226,7 +227,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
               variant="ghost"
               disabled={disabled}
               aria-label={gt`Add ${{ name: folder.name }} to the project`}
-              onClick={() => void save({ track: folder }, gt`Failed to add folder`)}
+              onClick={() => void save({ track: [folder] }, gt`Failed to add folder`)}
             >
               <T>Add</T>
             </Button>
@@ -247,7 +248,8 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           )}
           canBrowse={access.canReadFiles}
           busy={isSaving || listQuery.isPending}
-          onAdd={(folder) => void addFolder(folder)}
+          folders={folders}
+          onAdd={(added) => void addFolders(added)}
           onClose={() => setIsAddingFolder(false)}
         />
       ) : null}
@@ -261,10 +263,12 @@ function AddTrackedFolderDialog(props: {
   readonly platform: string;
   readonly canBrowse: boolean;
   readonly busy: boolean;
-  readonly onAdd: (folder: ProjectTrackedFolder) => void;
+  readonly folders: ReadonlyArray<ProjectTrackedFolder>;
+  readonly onAdd: (folders: ReadonlyArray<ProjectTrackedFolder>) => void;
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+  const [selected, setSelected] = useState<ReadonlyArray<ProjectTrackedFolder>>([]);
   // Repositories next to the project folder are the common case, so the listing starts there.
   const [query, setQuery] = useState(
     () =>
@@ -290,6 +294,28 @@ function AddTrackedFolderDialog(props: {
     platform: props.platform,
   });
   const parentPath = browsePath.canBrowseUp ? browsePath.parentPath : null;
+  const candidates = selected.length > 0 ? selected : folder === null ? [] : [folder];
+  const next = appendTrackedFolders(props.folders, candidates);
+  const additions = next?.filter(
+    (entry) => !props.folders.some((tracked) => tracked.path === entry.path),
+  );
+  const canAdd = !props.busy && additions !== undefined && additions.length > 0;
+  const atLimit = props.folders.length + selected.length >= PROJECT_TRACKED_FOLDERS_MAX;
+  const canSelectFolder =
+    folder !== null &&
+    !props.busy &&
+    !atLimit &&
+    folder.path !== props.workspaceRoot &&
+    !props.folders.some((entry) => entry.path === folder.path) &&
+    !selected.some((entry) => entry.path === folder.path);
+  const gt = useGT();
+  const toggleFolder = (entry: ProjectTrackedFolder, checked: boolean) => {
+    setSelected((current) =>
+      checked
+        ? (appendTrackedFolders(current, [entry]) ?? current)
+        : current.filter((item) => item.path !== entry.path),
+    );
+  };
   const hiddenCount = Math.max(0, visibleEntries.length - BROWSE_SUGGESTION_LIMIT);
   const rowClassName =
     "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
@@ -306,7 +332,7 @@ function AddTrackedFolderDialog(props: {
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
-            if (folder && !props.busy) props.onAdd(folder);
+            if (canAdd) props.onAdd(additions);
           }}
         >
           <DialogHeader>
@@ -314,21 +340,35 @@ function AddTrackedFolderDialog(props: {
               <T>Add folder</T>
             </DialogTitle>
             <DialogDescription>
-              <T>Track a repository or folder anywhere on this project's machine.</T>
+              <T>Select repositories or folders anywhere on this project's machine.</T>
             </DialogDescription>
             <div className="flex flex-col gap-2 pt-1">
               <Label htmlFor={inputId}>
                 <T>Folder path</T>
               </Label>
-              <Input
-                id={inputId}
-                font="mono"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="/path/to/repository"
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-              />
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    id={inputId}
+                    font="mono"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="/path/to/repository"
+                    value={query}
+                    onChange={(event) => setQuery(event.currentTarget.value)}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!canSelectFolder}
+                  onClick={() => {
+                    if (canSelectFolder) toggleFolder(folder, true);
+                  }}
+                >
+                  {gt`Select`}
+                </Button>
+              </div>
             </div>
           </DialogHeader>
           <DialogPanel>
@@ -339,19 +379,41 @@ function AddTrackedFolderDialog(props: {
                   ..
                 </button>
               ) : null}
-              {visibleEntries.slice(0, BROWSE_SUGGESTION_LIMIT).map((entry) => (
-                <button
-                  key={entry.fullPath}
-                  type="button"
-                  className={rowClassName}
-                  onClick={() =>
-                    setQuery(appendBrowsePathSegment(browsePath.directoryPath, entry.name))
-                  }
-                >
-                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate">{entry.name}</span>
-                </button>
-              ))}
+              {visibleEntries.slice(0, BROWSE_SUGGESTION_LIMIT).map((entry) => {
+                const checked = selected.some((item) => item.path === entry.fullPath);
+                const alreadyTracked =
+                  entry.fullPath === props.workspaceRoot ||
+                  props.folders.some((item) => item.path === entry.fullPath);
+                return (
+                  <div key={entry.fullPath} className="flex items-center gap-2 px-2">
+                    <Checkbox
+                      aria-label={gt`Add ${{ name: entry.name }} to the project`}
+                      checked={checked || alreadyTracked}
+                      disabled={props.busy || alreadyTracked || (!checked && atLimit)}
+                      onCheckedChange={(value) => {
+                        const resolved = resolveTrackedFolderInput({
+                          query: entry.fullPath,
+                          listedDirectoryPath: null,
+                          exactEntryPath: entry.fullPath,
+                          platform: props.platform,
+                        });
+                        if (resolved) toggleFolder(resolved, value);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={rowClassName}
+                      disabled={props.busy}
+                      onClick={() =>
+                        setQuery(appendBrowsePathSegment(browsePath.directoryPath, entry.name))
+                      }
+                    >
+                      <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 truncate">{entry.name}</span>
+                    </button>
+                  </div>
+                );
+              })}
               {browseQuery.error ? (
                 <p role="alert" className="px-2 py-1.5 text-sm text-muted-foreground">
                   {browseQuery.error}
@@ -372,13 +434,39 @@ function AddTrackedFolderDialog(props: {
                 </p>
               ) : null}
             </div>
+            {selected.length > 0 ? (
+              <div className="flex flex-col gap-1 border-t border-border pt-2">
+                {selected.map((entry) => (
+                  <div key={entry.path} className="flex items-center justify-between gap-2">
+                    <code className="min-w-0 break-all text-xs">{entry.path}</code>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={props.busy}
+                      aria-label={gt`Remove ${{ name: entry.name }} from the project`}
+                      onClick={() => toggleFolder(entry, false)}
+                    >
+                      <T>Remove</T>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {next === null ? (
+              <p role="alert" className="pt-2 text-sm text-warning-foreground">
+                <T>
+                  A project can cover up to <Var>{PROJECT_TRACKED_FOLDERS_MAX}</Var> folders.
+                </T>
+              </p>
+            ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={props.onClose}>
+            <Button type="button" variant="outline" disabled={props.busy} onClick={props.onClose}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={folder === null || props.busy}>
-              <T>Add folder</T>
+            <Button type="submit" disabled={!canAdd}>
+              {selected.length > 1 ? <T>Add folders</T> : <T>Add folder</T>}
             </Button>
           </DialogFooter>
         </form>

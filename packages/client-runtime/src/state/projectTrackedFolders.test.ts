@@ -1,7 +1,22 @@
 import { PROJECT_TRACKED_FOLDERS_MAX, type WorkspaceScannedFolder } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { appendTrackedFolders, suggestedTrackedFolders } from "./projectTrackedFolders.ts";
+import {
+  appendTrackedFolders,
+  suggestedTrackedFolders,
+  trackedFoldersFromPaths,
+} from "./projectTrackedFolders.ts";
+
+it("keeps selected paths unique with valid folder names", () => {
+  const longName = `${"a".repeat(127)}🚀`;
+  expect(
+    trackedFoldersFromPaths(["/work/api", "/work/web", "/work/api", `/work/${longName}`]),
+  ).toEqual([
+    { path: "/work/api", name: "api" },
+    { path: "/work/web", name: "web" },
+    { path: `/work/${longName}`, name: "a".repeat(127) },
+  ]);
+});
 
 const scanned = (name: string, path = `/work/${name}`): WorkspaceScannedFolder => ({
   path,

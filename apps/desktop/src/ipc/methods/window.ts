@@ -15,6 +15,7 @@ import {
   SystemSettingsPaneSchema,
   type DesktopEnvironmentBootstrap,
   type PickedThemeFile,
+  type PickFolderOptions,
 } from "@t3tools/contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
@@ -247,55 +248,73 @@ const windowsPathToWsl = Effect.fn("desktop.ipc.window.windowsPathToWsl")(functi
   );
 });
 
+const pickDirectories = Effect.fn("desktop.ipc.window.pickDirectories")(function* (
+  options: PickFolderOptions | undefined,
+  multiple: boolean,
+) {
+  const dialog = yield* ElectronDialog.ElectronDialog;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+  const settings = yield* appSettings.get;
+  // A picked path only means something to a backend on this machine.
+  if (!settings.localEnvironmentEnabled) {
+    return [];
+  }
+  const targetId = options?.targetEnvironmentId;
+  const wslDistroFromTarget =
+    targetId !== undefined && targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX)
+      ? extractWslDistroFromEnvironmentId(targetId)
+      : null;
+  const useWsl =
+    targetId !== undefined &&
+    targetId !== PRIMARY_LOCAL_ENVIRONMENT_ID &&
+    targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
+  // Match the orchestrator's persisted distro fallback for wsl:default.
+  const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
+  const defaultPath = useWsl
+    ? Option.fromNullishOr(
+        resolveWslPickFolderDefaultPath(
+          options,
+          { distro: wslDistro },
+          yield* wslEnvironment.listDistros,
+          Option.getOrNull(yield* wslEnvironment.getUserHome(wslDistro)),
+        ),
+      )
+    : environment.resolvePickFolderDefaultPath(options);
+  const pickerInput = {
+    owner: yield* electronWindow.focusedMainOrFirst,
+    defaultPath,
+  };
+  const selectedPaths = multiple
+    ? yield* dialog.pickFolders(pickerInput)
+    : yield* dialog
+        .pickFolder(pickerInput)
+        .pipe(Effect.map((selected) => Option.toArray(selected)));
+  if (!useWsl) {
+    return selectedPaths;
+  }
+  return yield* Effect.forEach(selectedPaths, (selectedPath) =>
+    windowsPathToWsl(wslDistro, selectedPath).pipe(
+      Effect.map((converted) => Option.getOrElse(converted, () => selectedPath)),
+    ),
+  );
+});
+
 export const pickFolder = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PICK_FOLDER_CHANNEL,
   payload: Schema.UndefinedOr(PickFolderOptionsSchema),
   result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.window.pickFolder")(function* (options) {
-    const dialog = yield* ElectronDialog.ElectronDialog;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-    const settings = yield* appSettings.get;
-    // A picked path only means something to a backend on this machine.
-    if (!settings.localEnvironmentEnabled) {
-      return null;
-    }
-    const targetId = options?.targetEnvironmentId;
-    const wslDistroFromTarget =
-      targetId !== undefined && targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX)
-        ? extractWslDistroFromEnvironmentId(targetId)
-        : null;
-    const useWsl =
-      targetId !== undefined &&
-      targetId !== PRIMARY_LOCAL_ENVIRONMENT_ID &&
-      targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
-    // Match the orchestrator's persisted distro fallback for wsl:default.
-    const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
-    const defaultPath = useWsl
-      ? Option.fromNullishOr(
-          resolveWslPickFolderDefaultPath(
-            options,
-            { distro: wslDistro },
-            yield* wslEnvironment.listDistros,
-            Option.getOrNull(yield* wslEnvironment.getUserHome(wslDistro)),
-          ),
-        )
-      : environment.resolvePickFolderDefaultPath(options);
-    const selectedPath = yield* dialog.pickFolder({
-      owner: yield* electronWindow.focusedMainOrFirst,
-      defaultPath,
-    });
-    if (Option.isNone(selectedPath)) {
-      return null;
-    }
-    if (!useWsl) {
-      return selectedPath.value;
-    }
-    const converted = yield* windowsPathToWsl(wslDistro, selectedPath.value);
-    return Option.getOrElse(converted, () => selectedPath.value);
-  }),
+  handler: (options) =>
+    pickDirectories(options, false).pipe(Effect.map((paths) => paths[0] ?? null)),
+});
+
+export const pickFolders = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PICK_FOLDERS_CHANNEL,
+  payload: Schema.UndefinedOr(PickFolderOptionsSchema),
+  result: Schema.Array(Schema.String),
+  handler: (options) => pickDirectories(options, true),
 });
 
 export const toLocalBackendPath = DesktopIpc.makeIpcMethod({

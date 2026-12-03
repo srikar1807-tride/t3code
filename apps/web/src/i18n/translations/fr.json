@@ -17553,7 +17553,6 @@
   "111a44209dc6e701": "Supprimer",
   "daafb41c2b3c066f": "Dans le fichier d’espace de travail",
   "2c5c798252f91fdc": "Ajouter",
-  "7e4d1ce9725c2327": "Suivez un dépôt ou un dossier situé n’importe où sur la machine de ce projet.",
   "477d4252dc7c3df4": "Chemin du dossier",
   "d00aa47a947923ee": "Chargement des dossiers…",
   "a4203e75586b0b84": [
@@ -22359,5 +22358,15 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "32c34b61d8d1b7db": "Sélectionnez des dépôts ou des dossiers sur la machine de ce projet.",
+  "723b913fac818596": [
+    "Un projet peut inclure jusqu’à ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dossiers."
+  ],
+  "d3164d0007859c08": "Ajouter des dossiers"
 }

@@ -17253,7 +17253,6 @@
   "111a44209dc6e701": "Remove",
   "daafb41c2b3c066f": "In workspace file",
   "2c5c798252f91fdc": "Add",
-  "7e4d1ce9725c2327": "Track a repository or folder anywhere on this project's machine.",
   "477d4252dc7c3df4": "Folder path",
   "d00aa47a947923ee": "Loading folders…",
   "a4203e75586b0b84": [
@@ -21960,5 +21959,15 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "32c34b61d8d1b7db": "Select repositories or folders anywhere on this project's machine.",
+  "723b913fac818596": [
+    "A project can cover up to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " folders."
+  ],
+  "d3164d0007859c08": "Add folders"
 }

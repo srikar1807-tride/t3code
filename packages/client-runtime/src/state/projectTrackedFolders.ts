@@ -3,6 +3,18 @@ import {
   type ProjectTrackedFolder,
   type WorkspaceScannedFolder,
 } from "@t3tools/contracts";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { fileBasename } from "@t3tools/shared/path";
+
+export function trackedFoldersFromPaths(
+  paths: ReadonlyArray<string>,
+): ReadonlyArray<ProjectTrackedFolder> {
+  return [...new Set(paths)].map((path) => {
+    const basename = fileBasename(path).trimStart() || path;
+    const name = basename.slice(0, splitsSurrogatePair(basename, 128) ? 127 : 128).trimEnd();
+    return { path, name };
+  });
+}
 
 /**
  * Folders a project's `.code-workspace` file lists that the project does not cover yet. The

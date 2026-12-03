@@ -21,6 +21,10 @@ export function createLocalApi(): LocalApi {
         if (!window.desktopBridge) return null;
         return window.desktopBridge.pickFolder(options);
       },
+      pickFolders: async (options) => {
+        if (!window.desktopBridge) return [];
+        return window.desktopBridge.pickFolders(options);
+      },
       confirm: async (message, options?: ConfirmDialogOptions) => {
         return requestConfirmDialog(message, options) ?? false;
       },

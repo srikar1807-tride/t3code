@@ -527,37 +527,47 @@ it.each([
   }
 });
 
-it("keeps a reopened palette open after a late folder pick", async () => {
-  setup();
-  const picked = Promise.withResolvers<string>();
-  const pickFolder = vi.fn(() => picked.promise);
-  using _bridge = stubGlobal("desktopBridge", {
-    getWslState: async () => null,
-    pickFolder,
-  });
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Local folder", { exact: true }).click();
-  const search = page.getByRole("combobox");
-  page
-    .getByRole("button", { name: /^Open in / })
-    .element()
-    .focus();
-  await userEvent.keyboard("{Enter}");
-  expect(pickFolder).toHaveBeenCalledOnce();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
-  await act(() => openCommandPalette());
-  await search.fill("another search");
+it.each([{ paths: ["/workspace/picked"] }, { paths: ["/workspace/api", "/workspace/web"] }])(
+  "keeps a reopened palette open after picking $paths",
+  async ({ paths }) => {
+    setup();
+    const picked = Promise.withResolvers<readonly string[]>();
+    const pickFolders = vi.fn(() => picked.promise);
+    using _bridge = stubGlobal("desktopBridge", {
+      getWslState: async () => null,
+      pickFolders,
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: "add-project" }));
+    await page.getByText("Local folder", { exact: true }).click();
+    const search = page.getByRole("combobox");
+    page
+      .getByRole("button", { name: /^Open in / })
+      .element()
+      .focus();
+    await userEvent.keyboard("{Enter}");
+    expect(pickFolders).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+    await act(() => openCommandPalette());
+    await search.fill("another search");
 
-  await act(async () => {
-    picked.resolve("/workspace/picked");
-    await picked.promise;
-  });
-  expect(scopes.addProject).toHaveBeenCalledOnce();
-  expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
-  expect(search.element()).toHaveValue("another search");
-});
+    await act(async () => {
+      picked.resolve(paths);
+      await picked.promise;
+    });
+    expect(scopes.addProject).toHaveBeenCalledOnce();
+    expect(scopes.addProject).toHaveBeenCalledWith({
+      environmentId: environmentId,
+      input: expect.objectContaining({
+        workspaceRoot: paths[0],
+        ...(paths.length > 1 ? { trackedFolders: [{ path: "/workspace/web", name: "web" }] } : {}),
+      }),
+    });
+    expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
+    expect(search.element()).toHaveValue("another search");
+  },
+);
 
 it("keeps the source list visible after a dismissed repository lookup succeeds", async () => {
   setup(undefined, githubAvailable);

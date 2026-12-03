@@ -92,6 +92,9 @@ export class ElectronDialog extends Context.Service<
     readonly pickFolder: (
       input: ElectronDialogPickFolderInput,
     ) => Effect.Effect<Option.Option<string>, ElectronDialogPickFolderError>;
+    readonly pickFolders: (
+      input: ElectronDialogPickFolderInput,
+    ) => Effect.Effect<readonly string[], ElectronDialogPickFolderError>;
     readonly pickFiles: (
       input: ElectronDialogPickFilesInput,
     ) => Effect.Effect<readonly string[], ElectronDialogPickFilesError>;
@@ -104,42 +107,46 @@ export class ElectronDialog extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
 
+const pickDirectories = Effect.fn("desktop.electron.dialog.pickDirectories")(function* (
+  input: ElectronDialogPickFolderInput,
+  multiple: boolean,
+) {
+  const ownerWindowId = Option.match(input.owner, {
+    onNone: () => null,
+    onSome: (owner) => owner.id,
+  });
+  const defaultPath = Option.getOrNull(input.defaultPath);
+  const openDialogOptions: Electron.OpenDialogOptions = {
+    properties: multiple
+      ? ["openDirectory", "createDirectory", "multiSelections"]
+      : ["openDirectory", "createDirectory"],
+    ...(defaultPath === null ? {} : { defaultPath }),
+  };
+  const result = yield* Effect.tryPromise({
+    try: () =>
+      Option.match(input.owner, {
+        onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
+        onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
+      }),
+    catch: (cause) =>
+      new ElectronDialogPickFolderError({
+        ownerWindowId,
+        defaultPath,
+        cause,
+      }),
+  });
+
+  return result.canceled ? [] : result.filePaths;
+});
+
 /** @public */
 export const make = ElectronDialog.of({
-  pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")(function* (input) {
-    const ownerWindowId = Option.match(input.owner, {
-      onNone: () => null,
-      onSome: (owner) => owner.id,
-    });
-    const defaultPath = Option.getOrNull(input.defaultPath);
-    const openDialogOptions: Electron.OpenDialogOptions = Option.match(input.defaultPath, {
-      onNone: () => ({
-        properties: ["openDirectory", "createDirectory"],
-      }),
-      onSome: (defaultPath) => ({
-        properties: ["openDirectory", "createDirectory"],
-        defaultPath,
-      }),
-    });
-    const result = yield* Effect.tryPromise({
-      try: () =>
-        Option.match(input.owner, {
-          onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
-          onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
-        }),
-      catch: (cause) =>
-        new ElectronDialogPickFolderError({
-          ownerWindowId,
-          defaultPath,
-          cause,
-        }),
-    });
-
-    if (result.canceled) {
-      return Option.none();
-    }
-    return Option.fromNullishOr(result.filePaths[0]);
-  }),
+  pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")((input) =>
+    pickDirectories(input, false).pipe(Effect.map((paths) => Option.fromNullishOr(paths[0]))),
+  ),
+  pickFolders: Effect.fn("desktop.electron.dialog.pickFolders")((input) =>
+    pickDirectories(input, true),
+  ),
   pickFiles: Effect.fn("desktop.electron.dialog.pickFiles")(function* (input) {
     const ownerWindowId = Option.match(input.owner, {
       onNone: () => null,

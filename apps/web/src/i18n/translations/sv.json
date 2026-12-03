@@ -17378,7 +17378,6 @@
   "111a44209dc6e701": "Ta bort",
   "daafb41c2b3c066f": "I arbetsytefilen",
   "2c5c798252f91fdc": "Lägg till",
-  "7e4d1ce9725c2327": "Spåra ett repo eller en mapp var som helst på projektets dator.",
   "477d4252dc7c3df4": "Mappsökväg",
   "d00aa47a947923ee": "Läser in mappar…",
   "a4203e75586b0b84": [
@@ -22114,5 +22113,15 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "32c34b61d8d1b7db": "Välj arkiv eller mappar var som helst på projektets dator.",
+  "723b913fac818596": [
+    "Ett projekt kan omfatta upp till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mappar."
+  ],
+  "d3164d0007859c08": "Lägg till mappar"
 }
